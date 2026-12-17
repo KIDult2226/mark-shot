@@ -58,11 +58,23 @@ def section_span(lines: list[str], section: str) -> tuple[int, int] | None:
     return start, len(lines)
 
 
+def flatten_tables(table: dict[str, object], prefix: str = ""):
+    scalars: dict[str, object] = {}
+    children: list[tuple[str, dict[str, object]]] = []
+    for key, value in table.items():
+        if isinstance(value, dict):
+            children.append((key, value))
+        else:
+            scalars[key] = value
+    if scalars and prefix:
+        yield prefix, scalars
+    for key, value in children:
+        yield from flatten_tables(value, f"{prefix}.{key}" if prefix else key)
+
+
 def merge_text(destination: str, snippet: dict[str, object]) -> str:
     lines = destination.splitlines()
-    for section, values in snippet.items():
-        if not isinstance(values, dict):
-            continue
+    for section, values in flatten_tables(snippet):
         span = section_span(lines, section)
         if span is None:
             if lines and lines[-1].strip():
