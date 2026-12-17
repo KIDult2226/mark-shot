@@ -195,11 +195,38 @@ impl TouchHandler for Pin {
         position: (f64, f64),
     ) {
         if self.touch_active {
+            // 【贴图】【双指菜单】第一指未移动时第二指按下把当前触摸转换为右键菜单，触摸屏也可使用贴图菜单
+            if !self.touch_moved
+                && !self.touch_consumed
+                && self.popup.is_none()
+                && let Some(surface) = self.touch_surface.clone()
+            {
+                self.touch_consumed = true;
+                let position = self.touch_position;
+                let seat = self.touch_seat.clone();
+                let release = PointerEvent {
+                    surface,
+                    position,
+                    kind: PointerEventKind::Release {
+                        time,
+                        button: LEFT,
+                        serial: 0,
+                    },
+                };
+                self.pointer_event(qh, seat.as_ref(), &release, true);
+                if let Err(error) = self.open_menu(qh, position, serial) {
+                    log::error!("【贴图】【触摸菜单】无法打开菜单: {error}");
+                }
+            }
             return;
         }
         self.touch_active = true;
         self.touch_id = id;
         self.touch_position = position;
+        self.touch_origin = position;
+        self.touch_press_serial = serial;
+        self.touch_moved = false;
+        self.touch_consumed = false;
         self.touch_surface = Some(surface.clone());
         let seat = self.touch_seat.clone();
         let press = PointerEvent {
@@ -224,10 +251,15 @@ impl TouchHandler for Pin {
         id: i32,
         position: (f64, f64),
     ) {
-        if !self.touch_active || self.touch_id != id {
+        if !self.touch_active || self.touch_id != id || self.touch_consumed {
             return;
         }
         self.touch_position = position;
+        let dx = position.0 - self.touch_origin.0;
+        let dy = position.1 - self.touch_origin.1;
+        if dx * dx + dy * dy > 144.0 {
+            self.touch_moved = true;
+        }
         if let Some(surface) = self.touch_surface.clone() {
             let seat = self.touch_seat.clone();
             let event = PointerEvent {
@@ -253,7 +285,9 @@ impl TouchHandler for Pin {
             return;
         }
         self.touch_id = -1;
-        if let Some(surface) = self.touch_surface.take() {
+        if !self.touch_consumed
+            && let Some(surface) = self.touch_surface.take()
+        {
             let position = self.touch_position;
             let seat = self.touch_seat.clone();
             let event = PointerEvent {
@@ -266,8 +300,11 @@ impl TouchHandler for Pin {
                 },
             };
             self.pointer_event(qh, seat.as_ref(), &event, true);
+        } else {
+            self.touch_surface = None;
         }
         self.touch_active = false;
+        self.touch_consumed = false;
     }
 
     /// 【贴图】【触摸取消】取消手势并结束当前抓取状态
@@ -276,7 +313,9 @@ impl TouchHandler for Pin {
             return;
         }
         self.touch_id = -1;
-        if let Some(surface) = self.touch_surface.take() {
+        if !self.touch_consumed
+            && let Some(surface) = self.touch_surface.take()
+        {
             let position = self.touch_position;
             let seat = self.touch_seat.clone();
             let event = PointerEvent {
@@ -289,8 +328,11 @@ impl TouchHandler for Pin {
                 },
             };
             self.pointer_event(qh, seat.as_ref(), &event, true);
+        } else {
+            self.touch_surface = None;
         }
         self.touch_active = false;
+        self.touch_consumed = false;
     }
 
     fn shape(

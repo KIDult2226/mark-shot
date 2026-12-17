@@ -313,8 +313,8 @@ pub(crate) fn push_disjoint_rect(list: &mut Vec<Rect>, rect: Rect) {
     list.extend(pending);
 }
 
-/// 【截图选框】【边缘窄带】按 selection 与 pad 把边框、把手和抗锯齿范围拆成四条互不重叠的边带
-fn push_selection_bands(out: &mut Vec<Rect>, selection: Rect, pad: f32) {
+/// 【截图选框】【边缘窄带】按 selection、外侧边框余量与内侧把手半宽生成四条窄带，覆盖描边与八点把手而不扫整块选区
+fn push_selection_chrome(out: &mut Vec<Rect>, selection: Rect, outside: f32, inside: f32) {
     let (left, top, right, bottom) = (
         selection.left(),
         selection.top(),
@@ -322,16 +322,31 @@ fn push_selection_bands(out: &mut Vec<Rect>, selection: Rect, pad: f32) {
         selection.bottom(),
     );
     for rect in [
-        Rect::from_ltrb(left - pad, top - pad, right + pad, top + pad),
-        Rect::from_ltrb(left - pad, bottom - pad, right + pad, bottom + pad),
-        Rect::from_ltrb(left - pad, top, left + pad, bottom),
-        Rect::from_ltrb(right - pad, top, right + pad, bottom),
+        Rect::from_ltrb(left - outside, top - outside, right + outside, top + inside),
+        Rect::from_ltrb(
+            left - outside,
+            bottom - inside,
+            right + outside,
+            bottom + outside,
+        ),
+        Rect::from_ltrb(
+            left - outside,
+            top - outside,
+            left + inside,
+            bottom + outside,
+        ),
+        Rect::from_ltrb(
+            right - inside,
+            top - outside,
+            right + outside,
+            bottom + outside,
+        ),
     ] {
         if let Some(rect) = rect
             && rect.width() > 0.0
             && rect.height() > 0.0
         {
-            out.push(rect);
+            push_disjoint_rect(out, rect);
         }
     }
 }
@@ -350,25 +365,34 @@ impl EditorState {
         if prev == cur {
             return Vec::new();
         }
-        let border_width = crate::config::get().selection.border_width;
-        let pad = (border_width * 2.0 + 4.0).max(8.0);
+        let border_width = crate::config::get().selection.border_width.max(1.0);
+        let outside = border_width + 2.0;
+        let inside = 4.5;
+        let dim_pad = 2.0;
         let mut out = Vec::new();
         match (prev, cur) {
             (Some(a), Some(b)) => {
+                // 1. 【选区变化】【遮罩差集】只重合成对称差条带，避免大选区移动时整块遮罩重排
                 for rect in rect_difference(a, b)
                     .into_iter()
                     .chain(rect_difference(b, a))
                 {
-                    if let Some(rect) = expand_rect(&rect, pad) {
-                        out.push(rect);
+                    if let Some(rect) = expand_rect(&rect, dim_pad) {
+                        push_disjoint_rect(&mut out, rect);
                     }
                 }
-                push_selection_bands(&mut out, a, pad);
-                push_selection_bands(&mut out, b, pad);
+                // 2. 【选区变化】【描边把手】新旧四边窄带覆盖移动前后边框与把手，重叠部分只保留一次
+                push_selection_chrome(&mut out, a, outside, inside);
+                push_selection_chrome(&mut out, b, outside, inside);
             }
             (Some(rect), None) | (None, Some(rect)) => {
-                if let Some(rect) = expand_rect(&rect, pad) {
-                    out.push(rect);
+                if let Some(rect) = Rect::from_ltrb(
+                    rect.left() - outside,
+                    rect.top() - outside,
+                    rect.right() + outside,
+                    rect.bottom() + outside,
+                ) {
+                    push_disjoint_rect(&mut out, rect);
                 }
             }
             (None, None) => {}

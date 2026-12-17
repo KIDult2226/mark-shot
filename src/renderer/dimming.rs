@@ -35,6 +35,40 @@ pub fn init_dimming(
     }
 }
 
+/// 【快速拖动】【边框直绘】在已按损坏范围裁切的 painter 上直接填充描边，避免固定分块临时位图
+pub(super) fn draw_selection_border_fast(
+    p: &mut Painter,
+    sel: &Rect,
+    edges: Option<&SelectionEdges>,
+    radius: f32,
+) {
+    let cfg = &crate::config::get().selection;
+    let Some(edges) = edges else { return };
+    let stroke = Stroke {
+        width: cfg.border_width,
+        ..Stroke::default()
+    };
+    let half = stroke.width / 2.0;
+    let outer = Rect::from_ltrb(
+        sel.left() - half,
+        sel.top() - half,
+        sel.right() + half,
+        sel.bottom() + half,
+    )
+    .unwrap_or(*sel);
+    if let Some(path) = rounded_rect_path(
+        &outer,
+        radius,
+        edges.top && edges.left,
+        edges.top && edges.right,
+        edges.bottom && edges.right,
+        edges.bottom && edges.left,
+    ) && let Some(outline) = path.stroke(&stroke, p.scale())
+    {
+        p.fill_path(&outline, cfg.border.get().color());
+    }
+}
+
 /// 【截图选框】【边框绘制】按 radius 把 sel 和可见 edges 绘入 p，局部损坏不改变描边栅格，无返回值
 pub(super) fn draw_selection_border(
     p: &mut Painter,

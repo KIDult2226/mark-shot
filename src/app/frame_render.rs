@@ -68,12 +68,10 @@ fn trace_frames() -> bool {
 }
 
 fn trace_last_frame() -> std::time::Instant {
-    static LAST: std::sync::Mutex<Option<std::time::Instant>> =
-        std::sync::Mutex::new(None);
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
     let now = std::time::Instant::now();
     let mut guard = LAST.lock().unwrap_or_else(|error| error.into_inner());
-    let previous = guard.replace(now).unwrap_or(now);
-    previous
+    guard.replace(now).unwrap_or(now)
 }
 
 /// 【截图绘制】【损坏提交】用editor_state和overlay绘制dirty_mask指定的输出，annotations_hidden控制正文，pacing控制提交节奏，返回协议结果
@@ -94,6 +92,8 @@ pub(super) fn render_dirty_monitors(
     let mut trace_fast = false;
     let mut trace_rects = 0usize;
     let mut trace_area = 0u64;
+    let mut trace_chrome_us = 0u128;
+    let mut trace_stage_us = 0u128;
     crate::editor::text_session::sync_style(editor_state, &mut dirty_mask);
     crate::editor::text_composition::refresh_style(editor_state, &mut dirty_mask);
     crate::editor::ruler_labels::refresh(editor_state, &mut dirty_mask);
@@ -139,6 +139,7 @@ pub(super) fn render_dirty_monitors(
             continue;
         }
         pacing.owed[i] = None;
+        let trace_draw_start = trace.then(std::time::Instant::now);
         let fast = if owed.area().is_some()
             && editor_state
                 .navigation
@@ -151,6 +152,9 @@ pub(super) fn render_dirty_monitors(
         } else {
             None
         };
+        if let Some(start) = trace_draw_start {
+            trace_chrome_us = start.elapsed().as_micros();
+        }
         let (damage, damage_rects) = match fast {
             Some((damage, rects)) => {
                 if rects.is_empty() {
@@ -188,6 +192,7 @@ pub(super) fn render_dirty_monitors(
             || editor_state.region_rendering.baked_background;
         let reclaim_transparent =
             native_scene && !opaque && pacing.foreground_residency.regional_due(i, Instant::now());
+        let trace_stage_start = trace.then(std::time::Instant::now);
         super::frame_backdrop::stage(
             editor_state,
             overlay,
@@ -196,6 +201,9 @@ pub(super) fn render_dirty_monitors(
             &damage_rects,
             reclaim_transparent,
         )?;
+        if let Some(start) = trace_stage_start {
+            trace_stage_us = start.elapsed().as_micros();
+        }
         pacing
             .foreground_residency
             .touched(i, native_scene, opaque, Instant::now());
@@ -205,10 +213,12 @@ pub(super) fn render_dirty_monitors(
     if trace {
         let now = std::time::Instant::now();
         log::info!(
-            "【性能追踪】【帧】fast={} rects={} area={} render_us={} frame_us={}",
+            "【性能追踪】【帧】fast={} rects={} area={} chrome_us={} stage_us={} render_us={} frame_us={}",
             trace_fast,
             trace_rects,
             trace_area,
+            trace_chrome_us,
+            trace_stage_us,
             now.duration_since(trace_start).as_micros(),
             now.duration_since(trace_previous).as_micros(),
         );
