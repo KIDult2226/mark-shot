@@ -44,6 +44,49 @@ pub(super) fn draw_selection_border_fast(
 ) {
     let cfg = &crate::config::get().selection;
     let Some(edges) = edges else { return };
+    let origin = p.origin();
+    let size = p.size();
+    let Some(visible) = Rect::from_xywh(origin.0, origin.1, size.0, size.1) else {
+        return;
+    };
+    let width = cfg.border_width;
+    let outer = Rect::from_ltrb(
+        sel.left() - width,
+        sel.top() - width,
+        sel.right() + width,
+        sel.bottom() + width,
+    )
+    .unwrap_or(*sel);
+    if visible.intersect(&outer).is_none() {
+        return;
+    }
+    // 1. 【快速拖动】【直角边框】零圆角时四边即完整框线，只填充与损坏范围相交的边，避免反复栅格化整圈描边
+    if radius <= 0.0 && edges.top && edges.bottom && edges.left && edges.right {
+        let color = cfg.border.get().color();
+        let strips = [
+            Rect::from_ltrb(
+                sel.left() - width,
+                sel.top() - width,
+                sel.right() + width,
+                sel.top(),
+            ),
+            Rect::from_ltrb(
+                sel.left() - width,
+                sel.bottom(),
+                sel.right() + width,
+                sel.bottom() + width,
+            ),
+            Rect::from_ltrb(sel.left() - width, sel.top(), sel.left(), sel.bottom()),
+            Rect::from_ltrb(sel.right(), sel.top(), sel.right() + width, sel.bottom()),
+        ];
+        for strip in strips.into_iter().flatten() {
+            if visible.intersect(&strip).is_some() {
+                let path = tiny_skia::PathBuilder::from_rect(strip);
+                p.fill_path(&path, color);
+            }
+        }
+        return;
+    }
     let stroke = Stroke {
         width: cfg.border_width,
         ..Stroke::default()
