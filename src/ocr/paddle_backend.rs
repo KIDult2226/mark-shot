@@ -51,6 +51,31 @@ impl PaddleBackend {
         self.engine.backend_name()
     }
 
+    /// 【文字识别】【NPU模型列表】返回检测模型与所有可选固定宽度识别模型，优先使用已编译的 .htp.onnx 上下文模型
+    fn npu_assets(files: &ModelFiles) -> (PathBuf, Vec<PathBuf>) {
+        let detector = onnx_asset(&files.detector);
+        let mut recognizers = vec![onnx_asset(&files.recognizer)];
+        for width in [640u32, 960, 1280, 1920] {
+            let base = files.recognizer.with_extension("onnx");
+            let stem = base
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(|stem| format!("{stem}_{width}.onnx"));
+            let Some(name) = stem else { continue };
+            let raw = base.with_file_name(name);
+            let compiled = raw.with_extension("htp.onnx");
+            let candidate = if compiled.is_file() {
+                compiled
+            } else if raw.is_file() {
+                raw
+            } else {
+                continue;
+            };
+            recognizers.push(candidate);
+        }
+        (detector, recognizers)
+    }
+
     /// 【文字识别】【引擎构建】按 files 与 device 校验完整性、初始化 MNN 或 QNN 会话并加载检测与识别模型
     fn build(files: &ModelFiles, device: Device) -> Result<Self, OcrError> {
         let total = Instant::now();
@@ -86,17 +111,16 @@ impl PaddleBackend {
 
         // 3. 【文字识别】【引擎构建】按设备加载检测模型、识别模型与字符集
         let engine = if device == Device::Npu {
-            let detector = onnx_asset(&files.detector);
-            let recognizer = onnx_asset(&files.recognizer);
-            if !detector.is_file() || !recognizer.is_file() {
+            let (detector, recognizers) = Self::npu_assets(files);
+            if !detector.is_file() || recognizers.first().is_none_or(|path| !path.is_file()) {
                 return Err(format!(
                     "缺少 PP-OCRv5 NPU ONNX 模型: {} / {}",
                     detector.display(),
-                    recognizer.display()
+                    onnx_asset(&files.recognizer).display()
                 )
                 .into());
             }
-            Engine::load_qnn(&detector, &recognizer, &files.dict, detect_config)?
+            Engine::load_qnn(&detector, &recognizers, &files.dict, detect_config)?
         } else {
             Engine::load(&files.detector, &files.recognizer, &files.dict, config)?
         };

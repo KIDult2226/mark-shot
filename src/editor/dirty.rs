@@ -313,30 +313,37 @@ pub(crate) fn push_disjoint_rect(list: &mut Vec<Rect>, rect: Rect) {
     list.extend(pending);
 }
 
-/// 【截图选框】【边缘窄带】按 selection、外侧边框余量与内侧把手半宽生成四条窄带，覆盖描边与八点把手而不扫整块选区
-fn push_selection_chrome(out: &mut Vec<Rect>, selection: Rect, outside: f32, inside: f32) {
-    let (left, top, right, bottom) = (
-        selection.left(),
-        selection.top(),
-        selection.right(),
-        selection.bottom(),
-    );
+/// 【截图选框】【边缘窄带】合并新旧选区四边范围，按外侧边框余量与内侧把手半宽生成四条窄带，覆盖描边与八点把手
+fn push_selection_chrome_pair(out: &mut Vec<Rect>, a: Rect, b: Rect, outside: f32, inside: f32) {
+    let left = a.left().min(b.left());
+    let left_max = a.left().max(b.left());
+    let right = a.right().max(b.right());
+    let right_min = a.right().min(b.right());
+    let top = a.top().min(b.top());
+    let top_max = a.top().max(b.top());
+    let bottom = a.bottom().max(b.bottom());
+    let bottom_min = a.bottom().min(b.bottom());
     for rect in [
-        Rect::from_ltrb(left - outside, top - outside, right + outside, top + inside),
         Rect::from_ltrb(
             left - outside,
-            bottom - inside,
+            top - outside,
+            right + outside,
+            top_max + inside,
+        ),
+        Rect::from_ltrb(
+            left - outside,
+            bottom_min - inside,
             right + outside,
             bottom + outside,
         ),
         Rect::from_ltrb(
             left - outside,
             top - outside,
-            left + inside,
+            left_max + inside,
             bottom + outside,
         ),
         Rect::from_ltrb(
-            right - inside,
+            right_min - inside,
             top - outside,
             right + outside,
             bottom + outside,
@@ -381,9 +388,8 @@ impl EditorState {
                         push_disjoint_rect(&mut out, rect);
                     }
                 }
-                // 2. 【选区变化】【描边把手】新旧四边窄带覆盖移动前后边框与把手，重叠部分只保留一次
-                push_selection_chrome(&mut out, a, outside, inside);
-                push_selection_chrome(&mut out, b, outside, inside);
+                // 2. 【选区变化】【描边把手】合并新旧四边窄带，重叠部分只保留一次
+                push_selection_chrome_pair(&mut out, a, b, outside, inside);
             }
             (Some(rect), None) | (None, Some(rect)) => {
                 if let Some(rect) = Rect::from_ltrb(

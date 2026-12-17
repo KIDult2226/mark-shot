@@ -120,11 +120,11 @@ impl Engine {
         })
     }
 
-    /// 【文字识别引擎】【创建NPU引擎】加载固定形状 ONNX 检测/识别模型并初始化 QNN HTP 会话
+    /// 【文字识别引擎】【创建NPU引擎】加载固定形状 ONNX 检测模型与多个识别宽度模型并初始化 QNN HTP 会话
     #[cfg(unix)]
     pub fn load_qnn(
         detector_onnx: &Path,
-        recognizer_onnx: &Path,
+        recognizer_onnx: &[PathBuf],
         dict_path: &Path,
         detect: DetectConfig,
     ) -> Result<Self, EngineError> {
@@ -142,7 +142,7 @@ impl Engine {
     #[cfg(not(unix))]
     pub fn load_qnn(
         _detector_onnx: &Path,
-        _recognizer_onnx: &Path,
+        _recognizer_onnx: &[PathBuf],
         _dict_path: &Path,
         _detect: DetectConfig,
     ) -> Result<Self, EngineError> {
@@ -225,7 +225,18 @@ impl Engine {
             }
             #[cfg(unix)]
             Sessions::Qnn(engine) => {
-                let (height, width) = engine.recognize_input();
+                let choices = engine.recognize_inputs();
+                let (_, first_height) = *choices.first().ok_or_else(|| {
+                    EngineError::new("QNN OCR has no recognition model available")
+                })?;
+                let needed = (u64::from(crop.width()) * u64::from(first_height))
+                    .div_ceil(u64::from(crop.height().max(1)))
+                    .max(1) as u32;
+                let (height, width) = choices
+                    .iter()
+                    .copied()
+                    .find(|(_, width)| *width >= needed)
+                    .unwrap_or_else(|| *choices.last().expect("choices is nonempty"));
                 let prepared = preprocess::prepare_recognition_fixed(crop, width, height);
                 let (shape, logits) = engine.recognize(prepared.tensor)?;
                 ctc::decode(&logits, &shape, &self.charset, prepared.valid_width_ratio)

@@ -170,9 +170,11 @@ impl NativeWindow {
                 if id == SurfaceId::Main && self.begin_layer_gesture(action) {
                     return;
                 }
-                if let (Some(seat), Some(serial), Some(surface)) =
-                    (&self.pointer_seat, serial, self.surface(id))
-                {
+                if let (Some(seat), Some(serial), Some(surface)) = (
+                    self.pointer_seat.as_ref().or(self.touch_seat.as_ref()),
+                    serial,
+                    self.surface(id),
+                ) {
                     if action == WindowAction::Move {
                         if let Some(window) = surface.role.as_window() {
                             window.move_(seat, serial);

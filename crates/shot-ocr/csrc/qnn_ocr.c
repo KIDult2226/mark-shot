@@ -29,12 +29,15 @@ typedef struct MsIo {
     size_t out_len;
 } MsIo;
 
+#define MS_QNN_MAX_REC 8
+
 typedef struct MsQnn {
     const OrtApi *ort;
     OrtEnv *env;
     OrtAllocator *alloc;
     MsIo det;
-    MsIo rec;
+    MsIo rec[MS_QNN_MAX_REC];
+    size_t rec_count;
 } MsQnn;
 
 static void set_err(char *err, size_t errlen, const char *fmt, ...) {
@@ -254,9 +257,8 @@ void msqnn_close(MsQnn *h) {
     }
     const OrtApi *ort = h->ort;
     if (ort) {
-        MsIo *ios[] = {&h->det, &h->rec};
-        for (size_t i = 0; i < sizeof ios / sizeof ios[0]; i++) {
-            MsIo *io = ios[i];
+        for (size_t i = 0; i <= h->rec_count; i++) {
+            MsIo *io = i == 0 ? &h->det : &h->rec[i - 1];
             if (io->input) ort->ReleaseValue(io->input);
             if (io->session) ort->ReleaseSession(io->session);
             if (h->alloc) {
@@ -269,16 +271,23 @@ void msqnn_close(MsQnn *h) {
     free(h);
 }
 
-MsQnn *msqnn_open(const char *det_model, const char *rec_model,
-                  const char *qnn_dir, const char *dsp_dir,
+MsQnn *msqnn_open(const char *det_model, const char *const *rec_models,
+                  size_t rec_count, const char *qnn_dir, const char *dsp_dir,
                   const char *ort_lib, const char *perf_mode,
                   char *err, size_t errlen) {
     if (err && errlen) err[0] = '\0';
-    if (!det_model || !*det_model || !rec_model || !*rec_model ||
+    if (!det_model || !*det_model || !rec_models || rec_count == 0 ||
+        rec_count > MS_QNN_MAX_REC ||
         !qnn_dir || !*qnn_dir || !dsp_dir || !*dsp_dir ||
         !ort_lib || !*ort_lib) {
         set_err(err, errlen, "missing NPU path arguments");
         return NULL;
+    }
+    for (size_t i = 0; i < rec_count; i++) {
+        if (!rec_models[i] || !*rec_models[i]) {
+            set_err(err, errlen, "missing recognition model path");
+            return NULL;
+        }
     }
     if (!perf_mode || !*perf_mode) perf_mode = "burst";
     MsQnn *h = calloc(1, sizeof *h);
@@ -365,16 +374,21 @@ MsQnn *msqnn_open(const char *det_model, const char *rec_model,
         msqnn_close(h);
         return NULL;
     }
-    h->rec.session = create_session(h, rec_model, backend, perf_mode, qnn_device,
-                                    err, errlen, "rec");
-    if (!h->rec.session) {
-        h->rec.session = NULL;
-        msqnn_close(h);
-        return NULL;
-    }
-    if (bind_io(h, &h->rec, h->rec.session, err, errlen, "rec")) {
-        msqnn_close(h);
-        return NULL;
+    for (size_t i = 0; i < rec_count; i++) {
+        char label[32];
+        snprintf(label, sizeof label, "rec[%zu]", i);
+        h->rec[i].session = create_session(h, rec_models[i], backend, perf_mode,
+                                           qnn_device, err, errlen, label);
+        if (!h->rec[i].session) {
+            h->rec[i].session = NULL;
+            msqnn_close(h);
+            return NULL;
+        }
+        if (bind_io(h, &h->rec[i], h->rec[i].session, err, errlen, label)) {
+            msqnn_close(h);
+            return NULL;
+        }
+        h->rec_count = i + 1;
     }
     return h;
 }
@@ -397,14 +411,27 @@ int msqnn_recognize(MsQnn *h, const float *input, size_t in_len,
         set_err(err, errlen, "null QNN handle");
         return 1;
     }
-    return run_io(h->ort, &h->rec, input, in_len, output, out_cap, out_len,
-                  err, errlen, "rec");
+    for (size_t i = 0; i < h->rec_count; i++) {
+        if (h->rec[i].in_len == in_len) {
+            return run_io(h->ort, &h->rec[i], input, in_len, output, out_cap,
+                          out_len, err, errlen, "rec");
+        }
+    }
+    set_err(err, errlen, "no recognition model matches input length %zu", in_len);
+    return 1;
+}
+
+int msqnn_rec_count(MsQnn *h) {
+    return h ? (int)h->rec_count : 0;
 }
 
 void msqnn_shapes(MsQnn *h, int which, int64_t *in_dims, int *in_rank,
                   int64_t *out_dims, int *out_rank) {
     if (!h) return;
-    MsIo *io = which == 0 ? &h->det : &h->rec;
+    MsIo *io = which == 0
+        ? &h->det
+        : (which > 0 && (size_t)which <= h->rec_count ? &h->rec[which - 1] : NULL);
+    if (!io) return;
     if (in_dims && in_rank) {
         *in_rank = (int)io->in_rank;
         memcpy(in_dims, io->in_dims, io->in_rank * sizeof(int64_t));
