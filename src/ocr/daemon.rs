@@ -195,8 +195,20 @@ pub fn model_name(files: &ModelFiles) -> String {
 
 pub fn engine_factory(device: Device, paths: Paths) -> server::Factory {
     Arc::new(move |files: &ModelFiles| match device {
+        Device::Npu => npu_engine(files),
         Device::Gpu if GPU_BUILD => gpu_engine(&paths, files),
         Device::Gpu => Err(server::BuildError::NoGpu),
+        Device::Auto if PaddleBackend::npu_available(files) => match npu_engine(files) {
+            Ok(engine) => Ok(engine),
+            Err(error) => {
+                let reason = match error {
+                    server::BuildError::NoGpu => "NPU runtime unavailable".to_owned(),
+                    server::BuildError::Failed(message) => message,
+                };
+                info!("ocr-daemon: NPU engine unavailable, falling back to CPU: {reason}");
+                cpu_engine(files)
+            }
+        },
         Device::Auto if GPU_BUILD => {
             let record = measurement().unwrap_or_else(|| calibrate::run(files, &save_measurement));
             match record.verdict {
@@ -240,6 +252,21 @@ fn gpu_engine(paths: &Paths, files: &ModelFiles) -> Result<server::Engine, serve
         .map_err(|e| server::BuildError::Failed(e.to_string()));
     let _ = fs::remove_file(&marker);
     built
+}
+
+fn npu_engine(files: &ModelFiles) -> Result<server::Engine, server::BuildError> {
+    if !PaddleBackend::npu_available(files) {
+        return Err(server::BuildError::NoGpu);
+    }
+    PaddleBackend::on_npu(files)
+        .map(|backend| {
+            let device = backend.backend_name().to_owned();
+            server::Engine {
+                backend: Box::new(backend),
+                device,
+            }
+        })
+        .map_err(|e| server::BuildError::Failed(e.to_string()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

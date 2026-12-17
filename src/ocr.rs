@@ -142,7 +142,21 @@ pub trait OcrBackend: Send {
 
 /// Build the backend the app ships with today.
 pub fn default_backend(files: &ModelFiles) -> Result<Box<dyn OcrBackend>, OcrError> {
-    Ok(Box::new(paddle_backend::PaddleBackend::new(files)?))
+    let device = settings::EngineSettings::load().device;
+    let backend = match device {
+        settings::Device::Npu => paddle_backend::PaddleBackend::on_npu(files)?,
+        settings::Device::Auto if paddle_backend::PaddleBackend::npu_available(files) => {
+            match paddle_backend::PaddleBackend::on_npu(files) {
+                Ok(backend) => backend,
+                Err(error) => {
+                    log::warn!("【文字识别】【NPU】初始化失败，回退 CPU：{error}");
+                    paddle_backend::PaddleBackend::new(files)?
+                }
+            }
+        }
+        _ => paddle_backend::PaddleBackend::new(files)?,
+    };
+    Ok(Box::new(backend))
 }
 
 /// Connects to the daemon client if running in daemon mode

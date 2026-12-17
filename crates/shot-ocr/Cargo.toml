@@ -10,6 +10,9 @@ default = []
 vulkan = ["mnn-runtime/vulkan"]
 opencl = ["mnn-runtime/opencl"]
 
+[build-dependencies]
+cc = "1"
+
 [dependencies]
 image = { version = "0.25.10", default-features = false }
 mnn-runtime = { version = "0.1.0", default-features = false, features = ["prebuilt", "static", "mnn-threadpool"] }

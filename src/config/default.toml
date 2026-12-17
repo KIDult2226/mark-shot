@@ -663,7 +663,7 @@ result_panel = true
 # at-launch  build it at every launch, inside this process
 # daemon     keep a ready engine in a background process, reused by later launches
 mode = "on-demand"
-# only the daemon uses this: auto | cpu | gpu
+# only the daemon uses this: auto | cpu | gpu | npu
 device = "auto"
 # seconds the daemon may sit unused before it exits, 0 keeps it forever
 daemon_idle_secs = 900

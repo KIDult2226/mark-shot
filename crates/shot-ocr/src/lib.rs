@@ -5,6 +5,8 @@ mod ctc;
 mod dbnet;
 mod mnn;
 mod preprocess;
+#[cfg(unix)]
+mod qnn;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +19,18 @@ pub use crop::crop_rotated_quad;
 pub use ctc::{Charset, Recognition};
 pub use dbnet::{DetectConfig, DetectionBox};
 pub use mnn::Device;
+
+/// 【文字识别引擎】【NPU可用】无参数，返回当前构建与运行库是否支持 QNN HTP，不初始化会话
+pub fn npu_available() -> bool {
+    #[cfg(unix)]
+    {
+        qnn::available()
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
 
 /// 【文字识别引擎】【错误类型】统一封装运行时、模型加载、字典解析与推理阶段错误
 #[derive(Debug)]
@@ -59,10 +73,18 @@ impl Default for EngineConfig {
     }
 }
 
-/// 【文字识别引擎】【引擎实例】持有已加载的 DBNet 检测模型、CTC 识别模型与字符集
+enum Sessions {
+    Mnn {
+        detector: mnn::Session,
+        recognizer: mnn::Session,
+    },
+    #[cfg(unix)]
+    Qnn(qnn::QnnEngine),
+}
+
+/// 【文字识别引擎】【引擎实例】持有 DBNet 检测模型、CTC 识别模型与字符集
 pub struct Engine {
-    detector: mnn::Session,
-    recognizer: mnn::Session,
+    sessions: Sessions,
     charset: Charset,
     detect_config: DetectConfig,
     backend_name: &'static str,
@@ -88,12 +110,45 @@ impl Engine {
         // 3. 【文字识别引擎】【创建引擎】解析字典文件构建 CTC 字符集
         let charset = Charset::from_file(dict_path)?;
         Ok(Self {
-            detector,
-            recognizer,
+            sessions: Sessions::Mnn {
+                detector,
+                recognizer,
+            },
             charset,
             detect_config: config.detect,
             backend_name,
         })
+    }
+
+    /// 【文字识别引擎】【创建NPU引擎】加载固定形状 ONNX 检测/识别模型并初始化 QNN HTP 会话
+    #[cfg(unix)]
+    pub fn load_qnn(
+        detector_onnx: &Path,
+        recognizer_onnx: &Path,
+        dict_path: &Path,
+        detect: DetectConfig,
+    ) -> Result<Self, EngineError> {
+        let engine = qnn::QnnEngine::load(detector_onnx, recognizer_onnx)?;
+        let charset = Charset::from_file(dict_path)?;
+        Ok(Self {
+            sessions: Sessions::Qnn(engine),
+            charset,
+            detect_config: detect,
+            backend_name: "qnn-htp",
+        })
+    }
+
+    /// 【文字识别引擎】【创建NPU引擎】非 Unix 平台明确拒绝而非回退到 CPU
+    #[cfg(not(unix))]
+    pub fn load_qnn(
+        _detector_onnx: &Path,
+        _recognizer_onnx: &Path,
+        _dict_path: &Path,
+        _detect: DetectConfig,
+    ) -> Result<Self, EngineError> {
+        Err(EngineError::new(
+            "QNN HTP backend is unavailable on this platform",
+        ))
     }
 
     /// 【文字识别引擎】【运行时版本】无参数，返回当前静态链接的原生 MNN 库版本号
@@ -111,27 +166,40 @@ impl Engine {
         if img.width() == 0 || img.height() == 0 {
             return Ok(Vec::new());
         }
-        // 1. 【文字识别引擎】【文本检测】按最大边长缩放、32 倍数补边并转换为 NCHW 归一化张量
-        let prepared = preprocess::prepare_detection(img, self.detect_config.max_side_len);
-        // 2. 【文字识别引擎】【文本检测】执行检测模型动态形状推理
-        let (shape, prob_map) = self.detector.run_nchw(
-            [
-                1,
-                3,
-                prepared.padded_height as usize,
-                prepared.padded_width as usize,
-            ],
-            prepared.tensor,
-        )?;
+        // 1. 【文字识别引擎】【文本检测】按后端固定或动态网格准备图像并执行检测模型推理
+        let (shape, prob_map, valid_width, valid_height) = match &self.sessions {
+            Sessions::Mnn { detector, .. } => {
+                let prepared = preprocess::prepare_detection(img, self.detect_config.max_side_len);
+                let (valid_width, valid_height) = (prepared.valid_width, prepared.valid_height);
+                let (shape, prob_map) = detector.run_nchw(
+                    [
+                        1,
+                        3,
+                        prepared.padded_height as usize,
+                        prepared.padded_width as usize,
+                    ],
+                    prepared.tensor,
+                )?;
+                (shape, prob_map, valid_width, valid_height)
+            }
+            #[cfg(unix)]
+            Sessions::Qnn(engine) => {
+                let (width, height) = engine.detect_input();
+                let prepared = preprocess::prepare_detection_fixed(img, width, height);
+                let (valid_width, valid_height) = (prepared.valid_width, prepared.valid_height);
+                let (shape, prob_map) = engine.detect(prepared.tensor)?;
+                (shape, prob_map, valid_width, valid_height)
+            }
+        };
         let (out_h, out_w) = dbnet::output_dimensions(&shape)?;
-        // 3. 【文字识别引擎】【文本检测】提取连通域外轮廓、计算框置信度并做 unclip 扩展映射回原图
+        // 2. 【文字识别引擎】【文本检测】提取连通域外轮廓、计算框置信度并做 unclip 扩展映射回原图
         Ok(dbnet::extract_boxes(
             &prob_map,
             dbnet::MapGeometry {
                 map_w: out_w,
                 map_h: out_h,
-                valid_w: prepared.valid_width,
-                valid_h: prepared.valid_height,
+                valid_w: valid_width,
+                valid_h: valid_height,
                 orig_w: img.width(),
                 orig_h: img.height(),
             },
@@ -144,14 +212,24 @@ impl Engine {
         if crop.width() == 0 || crop.height() == 0 {
             return Ok(Recognition::default());
         }
-        // 1. 【文字识别引擎】【单行识别】按 48px 高度等比缩放并归一化为 NCHW 张量
-        let prepared = preprocess::prepare_recognition(crop);
-        // 2. 【文字识别引擎】【单行识别】执行识别模型动态形状推理
-        let (shape, logits) = self.recognizer.run_nchw(
-            [1, 3, prepared.height as usize, prepared.width as usize],
-            prepared.tensor,
-        )?;
-        // 3. 【文字识别引擎】【单行识别】贪心 CTC 解码并计算逐字符在原裁切图内的归一化位置
-        ctc::decode(&logits, &shape, &self.charset, prepared.valid_width_ratio)
+        // 1. 【文字识别引擎】【单行识别】按后端动态或固定宽度准备张量并执行识别模型推理
+        match &self.sessions {
+            Sessions::Mnn { recognizer, .. } => {
+                let prepared = preprocess::prepare_recognition(crop);
+                let (shape, logits) = recognizer.run_nchw(
+                    [1, 3, prepared.height as usize, prepared.width as usize],
+                    prepared.tensor,
+                )?;
+                // 2. 【文字识别引擎】【单行识别】贪心 CTC 解码并计算逐字符在原裁切图内的归一化位置
+                ctc::decode(&logits, &shape, &self.charset, prepared.valid_width_ratio)
+            }
+            #[cfg(unix)]
+            Sessions::Qnn(engine) => {
+                let (height, width) = engine.recognize_input();
+                let prepared = preprocess::prepare_recognition_fixed(crop, width, height);
+                let (shape, logits) = engine.recognize(prepared.tensor)?;
+                ctc::decode(&logits, &shape, &self.charset, prepared.valid_width_ratio)
+            }
+        }
     }
 }

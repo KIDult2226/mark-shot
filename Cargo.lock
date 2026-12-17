@@ -3075,6 +3075,7 @@ dependencies = [
 name = "shot-ocr"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "image",
  "mnn-runtime",
 ]

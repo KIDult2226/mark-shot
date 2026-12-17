@@ -555,11 +555,17 @@ pub(super) const BASE: &[Entry] = &[
         "device",
         "计算设备",
         "Compute device",
-        Kind::Choice(if cfg!(feature = "ocr-gpu") {
-            &["cpu", "auto", "gpu"]
-        } else {
-            &["cpu", "auto"]
-        })
+        Kind::Choice(
+            if cfg!(feature = "ocr-gpu") && cfg!(target_arch = "aarch64") {
+                &["cpu", "auto", "gpu", "npu"]
+            } else if cfg!(feature = "ocr-gpu") {
+                &["cpu", "auto", "gpu"]
+            } else if cfg!(target_arch = "aarch64") {
+                &["cpu", "auto", "npu"]
+            } else {
+                &["cpu", "auto"]
+            }
+        )
     ),
     entry!(
         Advanced,
@@ -615,6 +621,7 @@ pub fn value_label(value: &str, chinese: bool) -> &str {
         "redact" => "马赛克",
         "ocr" => "文字识别",
         "gpu" => "图形处理器",
+        "npu" => "NPU",
         "true" => "已开启",
         "false" => "已关闭",
         "auto" => "自动",

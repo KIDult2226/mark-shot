@@ -9,11 +9,12 @@ use mnn_runtime::{
 
 use crate::EngineError;
 
-/// 【文字识别引擎】【计算设备】选择 CPU 或 GPU 推理后端
+/// 【文字识别引擎】【计算设备】选择 CPU、GPU 或 QNN HTP NPU 推理后端
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Device {
     Cpu,
     Gpu,
+    Npu,
 }
 
 /// 【文字识别引擎】【原生版本】无参数，返回静态链接的 MNN 原生库版本字符串
@@ -43,6 +44,9 @@ pub(crate) fn create_runtime(
             Ok((runtime, "cpu"))
         }
         Device::Gpu => create_gpu_runtime(threads, cache_dir),
+        Device::Npu => Err(EngineError::new(
+            "MNN runtime does not support the NPU backend; use Engine::load_qnn",
+        )),
     }
 }
 

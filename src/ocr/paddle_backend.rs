@@ -5,6 +5,7 @@ use char_alignment::char_boundaries;
 // 保留 Mark Shot 针对桌面界面调优的补边、去噪、行合并、表格竖线切分与逐字符边界对齐逻辑。
 
 use log::info;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use shot_ocr::{DetectConfig, Device, Engine, EngineConfig, crop_rotated_quad};
@@ -25,21 +26,33 @@ pub struct PaddleBackend {
 impl PaddleBackend {
     /// 【文字识别】【CPU后端】校验模型文件 files 并构建 CPU 推理后端
     pub fn new(files: &ModelFiles) -> Result<Self, OcrError> {
-        Self::build(files, false)
+        Self::build(files, Device::Cpu)
     }
 
     /// 【文字识别】【GPU后端】校验模型文件 files 并构建 GPU（Vulkan/OpenCL）推理后端
     pub fn on_gpu(files: &ModelFiles) -> Result<Self, OcrError> {
-        Self::build(files, true)
+        Self::build(files, Device::Gpu)
     }
 
-    /// 【文字识别】【后端名称】无参数，返回底层 MNN 引擎当前生效的计算设备名称
+    /// 【文字识别】【NPU后端】使用固定形状 ONNX 模型与 QNN HTP 构建推理后端
+    pub fn on_npu(files: &ModelFiles) -> Result<Self, OcrError> {
+        Self::build(files, Device::Npu)
+    }
+
+    /// 【文字识别】【NPU可用】检查 QNN 运行库与伴随 ONNX 模型是否就绪，不初始化会话
+    pub fn npu_available(files: &ModelFiles) -> bool {
+        shot_ocr::npu_available()
+            && onnx_asset(&files.detector).is_file()
+            && onnx_asset(&files.recognizer).is_file()
+    }
+
+    /// 【文字识别】【后端名称】无参数，返回底层引擎当前生效的计算设备名称
     pub fn backend_name(&self) -> &'static str {
         self.engine.backend_name()
     }
 
-    /// 【文字识别】【引擎构建】按 files 与 gpu 标志校验完整性、初始化 MNN 会话并加载检测与识别模型
-    fn build(files: &ModelFiles, gpu: bool) -> Result<Self, OcrError> {
+    /// 【文字识别】【引擎构建】按 files 与 device 校验完整性、初始化 MNN 或 QNN 会话并加载检测与识别模型
+    fn build(files: &ModelFiles, device: Device) -> Result<Self, OcrError> {
         let total = Instant::now();
         // 1. 【文字识别】【引擎构建】确认运行时就绪并校验磁盘模型与字典 SHA-256
         super::runtime_library::load()?;
@@ -53,33 +66,55 @@ impl PaddleBackend {
         super::parallelism::initialize(threads);
 
         let detect = &crate::config::get().ocr.detect;
-        let gpu_cache_dir = gpu
+        let detect_config = DetectConfig {
+            score_threshold: detect.score_threshold,
+            box_threshold: detect.box_threshold,
+            unclip_ratio: detect.unclip_ratio,
+            max_candidates: detect.max_candidates,
+            max_side_len: detect.max_side,
+        };
+        let gpu_cache_dir = (device == Device::Gpu)
             .then(|| dirs::cache_dir().map(|dir| dir.join("mark-shot").join("mnn-cache")))
             .flatten();
 
         let config = EngineConfig {
-            device: if gpu { Device::Gpu } else { Device::Cpu },
+            device,
             threads,
-            detect: DetectConfig {
-                score_threshold: detect.score_threshold,
-                box_threshold: detect.box_threshold,
-                unclip_ratio: detect.unclip_ratio,
-                max_candidates: detect.max_candidates,
-                max_side_len: detect.max_side,
-            },
+            detect: detect_config.clone(),
             gpu_cache_dir,
         };
 
-        // 3. 【文字识别】【引擎构建】加载 MNN 检测模型、识别模型与字符集
-        let engine = Engine::load(&files.detector, &files.recognizer, &files.dict, config)?;
+        // 3. 【文字识别】【引擎构建】按设备加载检测模型、识别模型与字符集
+        let engine = if device == Device::Npu {
+            let detector = onnx_asset(&files.detector);
+            let recognizer = onnx_asset(&files.recognizer);
+            if !detector.is_file() || !recognizer.is_file() {
+                return Err(format!(
+                    "缺少 PP-OCRv5 NPU ONNX 模型: {} / {}",
+                    detector.display(),
+                    recognizer.display()
+                )
+                .into());
+            }
+            Engine::load_qnn(&detector, &recognizer, &files.dict, detect_config)?
+        } else {
+            Engine::load(&files.detector, &files.recognizer, &files.dict, config)?
+        };
         info!(
-            "【文字识别】【引擎构建】MNN {} 就绪，耗时 {:.0}ms（MNN {}）",
+            "【文字识别】【引擎构建】OCR {} 就绪，耗时 {:.0}ms（MNN {}）",
             engine.backend_name(),
             ms(total),
             Engine::runtime_version(),
         );
         Ok(Self { engine })
     }
+}
+
+/// 【文字识别】【ONNX模型路径】优先使用已编译的 .htp.onnx 上下文模型，否则返回原始固定形状 ONNX
+fn onnx_asset(mnn_path: &Path) -> PathBuf {
+    let raw = mnn_path.with_extension("onnx");
+    let compiled = raw.with_extension("htp.onnx");
+    if compiled.is_file() { compiled } else { raw }
 }
 
 impl OcrBackend for PaddleBackend {

@@ -128,6 +128,117 @@ pub(crate) fn prepare_recognition(crop: &RgbImage) -> PreparedRecognition {
     }
 }
 
+/// 【文字识别引擎】【固定检测输入】将图像按比例缩放至不超过 width×height，放大到左上区域并按 ImageNet 参数归一化，余下区域补零
+pub(crate) fn prepare_detection_fixed(
+    img: &RgbImage,
+    width: u32,
+    height: u32,
+) -> PreparedDetection {
+    let (orig_w, orig_h) = img.dimensions();
+    let width = width.max(32);
+    let height = height.max(32);
+    let scale = (f64::from(width) / f64::from(orig_w.max(1)))
+        .min(f64::from(height) / f64::from(orig_h.max(1)))
+        .min(1.0);
+    let valid_w = ((f64::from(orig_w) * scale).round() as u32)
+        .clamp(1, width)
+        .min(orig_w.max(1));
+    let valid_h = ((f64::from(orig_h) * scale).round() as u32)
+        .clamp(1, height)
+        .min(orig_h.max(1));
+    let resized_owner;
+    let src = if (valid_w, valid_h) == (orig_w, orig_h) {
+        img
+    } else {
+        resized_owner = image::imageops::resize(img, valid_w, valid_h, FilterType::Triangle);
+        &resized_owner
+    };
+    let pw = width as usize;
+    let ph = height as usize;
+    let plane = pw * ph;
+    let mut tensor = vec![0.0f32; plane * 3];
+    let scale_r = 1.0 / (255.0 * DET_STD[0]);
+    let scale_g = 1.0 / (255.0 * DET_STD[1]);
+    let scale_b = 1.0 / (255.0 * DET_STD[2]);
+    let bias_r = -DET_MEAN[0] / DET_STD[0];
+    let bias_g = -DET_MEAN[1] / DET_STD[1];
+    let bias_b = -DET_MEAN[2] / DET_STD[2];
+    let raw = src.as_raw();
+    let vw = valid_w as usize;
+    let vh = valid_h as usize;
+    for y in 0..vh {
+        let src_row = y * vw * 3;
+        let dst_row = y * pw;
+        for x in 0..vw {
+            let s = src_row + x * 3;
+            let d = dst_row + x;
+            tensor[d] = f32::from(raw[s]) * scale_r + bias_r;
+            tensor[plane + d] = f32::from(raw[s + 1]) * scale_g + bias_g;
+            tensor[plane * 2 + d] = f32::from(raw[s + 2]) * scale_b + bias_b;
+        }
+    }
+    PreparedDetection {
+        tensor,
+        padded_width: width,
+        padded_height: height,
+        valid_width: valid_w,
+        valid_height: valid_h,
+    }
+}
+
+/// 【文字识别引擎】【固定识别输入】将单行裁切图等比放入 height×width 固定画布，右侧或下方补零并返回有效宽度占比
+pub(crate) fn prepare_recognition_fixed(
+    crop: &RgbImage,
+    width: u32,
+    height: u32,
+) -> PreparedRecognition {
+    let (orig_w, orig_h) = crop.dimensions();
+    let width = width.max(4);
+    let height = height.max(4);
+    let mut target_h = height;
+    let mut target_w =
+        ((f64::from(orig_w) * f64::from(height) / f64::from(orig_h.max(1))).round() as u32).max(1);
+    if target_w > width {
+        let scale = f64::from(width) / f64::from(orig_w.max(1));
+        target_w = width;
+        target_h = ((f64::from(orig_h) * scale).round() as u32).clamp(1, height);
+    }
+    target_w = target_w.clamp(1, width);
+    target_h = target_h.clamp(1, height);
+    let resized_owner;
+    let src = if (orig_w, orig_h) == (target_w, target_h) {
+        crop
+    } else {
+        resized_owner = image::imageops::resize(crop, target_w, target_h, FilterType::Triangle);
+        &resized_owner
+    };
+    let w = width as usize;
+    let h = height as usize;
+    let plane = w * h;
+    let mut tensor = vec![0.0f32; plane * 3];
+    let scale = 2.0 / 255.0;
+    let raw = src.as_raw();
+    let tw = target_w as usize;
+    let th = target_h as usize;
+    for y in 0..th {
+        let src_row = y * tw * 3;
+        let dst_row = y * w;
+        for x in 0..tw {
+            let s = src_row + x * 3;
+            let d = dst_row + x;
+            tensor[d] = f32::from(raw[s]) * scale - 1.0;
+            tensor[plane + d] = f32::from(raw[s + 1]) * scale - 1.0;
+            tensor[plane * 2 + d] = f32::from(raw[s + 2]) * scale - 1.0;
+        }
+    }
+    PreparedRecognition {
+        tensor,
+        width,
+        height,
+        valid_width_ratio: target_w as f32 / width as f32,
+    }
+}
+
 /// 【文字识别引擎】【尺寸对齐】将 value 向上对齐至不小于 32 的 32 倍数并返回结果
 #[inline]
 pub(crate) fn round_up_32(value: u32) -> u32 {

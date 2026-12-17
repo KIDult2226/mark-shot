@@ -20,6 +20,7 @@ pub enum Device {
     Auto,
     Cpu,
     Gpu,
+    Npu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
