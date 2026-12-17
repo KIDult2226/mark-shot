@@ -59,6 +59,23 @@ pub(super) struct Frame {
     pub(super) annotations_hidden: bool,
 }
 
+/// 【界面】【帧追踪】MARK_SHOT_TRACE_FRAMES=1 时输出每帧路径、损坏面积与耗时，用于平板性能回归
+fn trace_frames() -> bool {
+    static TRACE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var_os("MARK_SHOT_TRACE_FRAMES").is_some_and(|value| value != "0")
+    });
+    *TRACE
+}
+
+fn trace_last_frame() -> std::time::Instant {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> =
+        std::sync::Mutex::new(None);
+    let now = std::time::Instant::now();
+    let mut guard = LAST.lock().unwrap_or_else(|error| error.into_inner());
+    let previous = guard.replace(now).unwrap_or(now);
+    previous
+}
+
 /// 【截图绘制】【损坏提交】用editor_state和overlay绘制dirty_mask指定的输出，annotations_hidden控制正文，pacing控制提交节奏，返回协议结果
 pub(super) fn render_dirty_monitors(
     editor_state: &mut EditorState,
@@ -67,6 +84,16 @@ pub(super) fn render_dirty_monitors(
     annotations_hidden: bool,
     pacing: &mut Pacing,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let trace = trace_frames();
+    let trace_start = std::time::Instant::now();
+    let trace_previous = if trace {
+        trace_last_frame()
+    } else {
+        trace_start
+    };
+    let mut trace_fast = false;
+    let mut trace_rects = 0usize;
+    let mut trace_area = 0u64;
     crate::editor::text_session::sync_style(editor_state, &mut dirty_mask);
     crate::editor::text_composition::refresh_style(editor_state, &mut dirty_mask);
     crate::editor::ruler_labels::refresh(editor_state, &mut dirty_mask);
@@ -129,18 +156,31 @@ pub(super) fn render_dirty_monitors(
                 if rects.is_empty() {
                     continue;
                 }
+                trace_fast = true;
+                trace_rects = rects.len();
+                trace_area = rects
+                    .iter()
+                    .map(|&(_, _, width, height)| u64::from(width) * u64::from(height))
+                    .sum();
                 (damage, rects)
             }
-            None => (
-                render_monitor(
+            None => {
+                let damage = render_monitor(
                     editor_state,
                     i,
                     &frame,
                     owed.area(),
                     &mut pacing.dimmed_for[i],
-                ),
-                Vec::new(),
-            ),
+                );
+                trace_area = damage.map_or_else(
+                    || {
+                        u64::from(editor_state.canvas[i].width())
+                            * u64::from(editor_state.canvas[i].height())
+                    },
+                    |(_, _, width, height)| u64::from(width) * u64::from(height),
+                );
+                (damage, Vec::new())
+            }
         };
         let native_scene = editor_state.region_rendering.native_scene;
         let opaque = editor_state.multi_capture.is_some()
@@ -162,6 +202,17 @@ pub(super) fn render_dirty_monitors(
         rendered_any = true;
     }
     overlay.flush()?;
+    if trace {
+        let now = std::time::Instant::now();
+        log::info!(
+            "【性能追踪】【帧】fast={} rects={} area={} render_us={} frame_us={}",
+            trace_fast,
+            trace_rects,
+            trace_area,
+            now.duration_since(trace_start).as_micros(),
+            now.duration_since(trace_previous).as_micros(),
+        );
+    }
     // 3. 【图像原件】【连续读取】文件原件沿用唯一映射，空闲回收由事件循环唤醒，避免缩放时逐帧重新读取长图
     if rendered_any
         && let Some(file) = &editor_state.file_canvas
