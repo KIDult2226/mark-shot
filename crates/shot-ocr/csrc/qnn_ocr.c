@@ -377,6 +377,7 @@ MsQnn *msqnn_open(const char *det_model, const char *const *rec_models,
     for (size_t i = 0; i < rec_count; i++) {
         char label[32];
         snprintf(label, sizeof label, "rec[%zu]", i);
+        h->rec_count = i + 1;
         h->rec[i].session = create_session(h, rec_models[i], backend, perf_mode,
                                            qnn_device, err, errlen, label);
         if (!h->rec[i].session) {
@@ -388,7 +389,6 @@ MsQnn *msqnn_open(const char *det_model, const char *const *rec_models,
             msqnn_close(h);
             return NULL;
         }
-        h->rec_count = i + 1;
     }
     return h;
 }
