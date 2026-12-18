@@ -1,3 +1,13 @@
+> [!NOTE]
+> **Dux fork optimizations** (maintained at [KIDult2226/mark-shot](https://github.com/KIDult2226/mark-shot), release [`dux-v0.2.9-3`](https://github.com/KIDult2226/mark-shot/releases/tag/dux-v0.2.9-3))
+>
+> - **Fast drag path:** aligns overlay/placement pixels with the output's real physical grid on 3x/fractional outputs, uses multi-rectangle damage and compact selection chrome (Y900 tablet measured ~65 ms → ~9 ms render per drag frame).
+> - **Full Wayland touch:** selection, move and resize on the capture overlay; native windows (settings, dialogs, OCR results, history, recording panels); pinned images (layer-shell and xdg), including two-finger tap for the pin menu.
+> - **Optional NPU OCR:** QNN HTP backend with multi-width PP-OCRv5 models for Qualcomm ARM64 tablets; automatically falls back to MNN CPU when unavailable.
+> - **Theme palettes:** custom and matugen colors propagate to toolbars, menus, windows, switches and navigation overlays; includes an optional DMS/matugen template and merge helper.
+>
+> Fork notes and model setup: [docs/zh-CN/dux-fork.md](docs/zh-CN/dux-fork.md).
+
 <div align="center">
   <img src="assets/hicolor/scalable/apps/mark-shot.svg" alt="Mark Shot logo" width="112" />
   <h1>Mark Shot</h1>

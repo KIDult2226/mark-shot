@@ -1,3 +1,13 @@
+> [!NOTE]
+> **Dux 分支优化说明**（维护于 [KIDult2226/mark-shot](https://github.com/KIDult2226/mark-shot)，发行版 [`dux-v0.2.9-3`](https://github.com/KIDult2226/mark-shot/releases/tag/dux-v0.2.9-3)）
+>
+> - **拖动快路径：** 在 3x/分数缩放输出上按真实物理网格对齐覆盖层与布局，使用多矩形局部损坏和紧凑选框绘制（Y900 平板实测拖动单帧渲染约 65ms → 约 9ms）。
+> - **完整 Wayland 触摸：** 截图覆盖层选区创建/移动/缩放；原生窗口（设置、对话框、OCR 结果、历史、录制面板）；贴图窗口（layer-shell 与 xdg），支持双指轻点打开贴图菜单。
+> - **可选 NPU 文字识别：** 高通 ARM64 平板通过 QNN HTP 运行多宽度 PP-OCRv5 模型；运行库不可用时自动回退 MNN CPU。
+> - **主题调色板：** 自定义与 matugen 配色会同步到工具栏、菜单、窗口、开关和导航浮层；附带可选的 DMS/matugen 模板与合并脚本。
+>
+> 分支说明与模型安装：[docs/zh-CN/dux-fork.md](docs/zh-CN/dux-fork.md)。
+
 <div align="center">
   <img src="assets/hicolor/scalable/apps/mark-shot.svg" alt="Mark Shot 标志" width="112" />
   <h1>Mark Shot</h1>
