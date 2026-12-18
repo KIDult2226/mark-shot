@@ -1,3 +1,16 @@
+> [!IMPORTANT]
+> **Y900 / 8E (SM8750) fork modifications** — maintained by [KIDult2226](https://github.com/KIDult2226) · part of the [Y900 / TB522FU Linux porting hub](https://github.com/KIDult2226/y900-porting).
+>
+> **通用 / Universal**
+> - Fast drag path with physical-pixel alignment and multi-rectangle damage; full Wayland touch for selection/move/resize, native windows and pinned images; matugen/custom theme palettes.
+>
+> **Y900 / 8E (SM8750) 专用 / specific**
+> - Y900 3x/fractional output drag render ~65 ms -> ~9 ms; QNN HTP NPU OCR with multi-width PP-OCRv5 models and CPU fallback; Dux/matugen integration.
+>
+> **Branch**: `dux-local` · **Release**: [`dux-v0.2.9-3`](https://github.com/KIDult2226/mark-shot/releases/tag/dux-v0.2.9-3) · Current release already provides arm64 and x86_64 archives.
+
+---
+
 > [!NOTE]
 > **Dux fork optimizations** (maintained at [KIDult2226/mark-shot](https://github.com/KIDult2226/mark-shot), release [`dux-v0.2.9-3`](https://github.com/KIDult2226/mark-shot/releases/tag/dux-v0.2.9-3))
 >
