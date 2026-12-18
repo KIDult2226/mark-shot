@@ -11,6 +11,32 @@
 
 ---
 
+## 总览 / Overview
+
+![Y900 mark-shot 选区与标注工具条](docs/assets/y900/overview.png)
+
+实机：Lenovo Y900 13"（TB522FU / SM8750）· Arch Linux ARM64 · niri Wayland · 3840×2560 @120Hz 3× HiDPI。
+
+### 一眼看懂有什么改变 / At a glance
+
+| 方面 | 上游原版 | Y900 / 本 fork |
+| --- | --- | --- |
+| 截屏 / 标注 | 原生 Rust 自绘界面 | 3×/分数缩放物理像素对齐 + 多矩形 damage（拖动渲染约 65 ms → 9 ms）、紧凑选区工具条 |
+| 触屏交互 | 基础 | 全 Wayland 触摸选区/移动/缩放、原生设置/结果/历史窗口、钉图窗口双指菜单 |
+| OCR | MNN CPU | 可选 QNN HTP NPU OCR（多宽度 PP-OCRv5 模型），不可用时自动回落到 MNN CPU |
+| 钉图 | 支持 | layer-shell/xdg 置顶钉图，双指轻点打开菜单（旋转/缩放/重置/复制文字/翻译/另存） |
+| 主题 | 默认 | 自定义 / matugen 调色板传播到工具栏、菜单、窗口、开关与导航层 |
+
+### GIF 演示 / Demos
+
+| 功能 | 演示 |
+| --- | --- |
+| 截屏选区 → 笔标注 | ![Capture and annotate](docs/assets/y900/demo-capture-annotate.gif) |
+| 区域 OCR（识别终端文本）→ OCR 结果窗口 | ![OCR flow](docs/assets/y900/demo-ocr.gif) |
+| 钉图 → 拖动 → 双指菜单 | ![Pin and menu](docs/assets/y900/demo-pin.gif) |
+
+---
+
 > [!NOTE]
 > **Dux fork optimizations** (maintained at [KIDult2226/mark-shot](https://github.com/KIDult2226/mark-shot), release [`dux-v0.2.9-3`](https://github.com/KIDult2226/mark-shot/releases/tag/dux-v0.2.9-3))
 >
