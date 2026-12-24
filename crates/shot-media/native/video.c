@@ -56,6 +56,9 @@ static int candidate(ms_encoder *encoder, const char *name, const char *device_p
     result = avcodec_open2(video, codec, &options);
     av_dict_free(&options);
     if (result < 0) goto failed;
+    // 【媒体库】【全局头校验】驱动不支持 packed sequence headers 时硬件编码器没有 SPS/PPS，
+    // 写出的 MP4 会缺少 avcC 扩展数据，后续 GIF 导出无法解码。视作候选失败以回退软件编码。
+    if (video->extradata_size <= 0) { result = AVERROR(EINVAL); goto failed; }
     encoder->video = video;
     encoder->device = device;
     return 0;

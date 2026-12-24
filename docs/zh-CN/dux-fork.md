@@ -69,3 +69,15 @@ cargo build --release --locked --bin mark-shot
 ```
 
 QNN C 适配层位于 `crates/shot-ocr/csrc/qnn_ocr.c`，通过 `dlopen` 加载 ONNX Runtime 与 QNN，不产生链接期依赖；非 ARM64 构建会编译但运行时不选择 NPU。
+
+## 6. 录屏与 GIF 导出修复（媒体库 C 层）
+
+改动位于 `crates/shot-media/native/`，接口 ABI 版本仍为 `2`，Rust 调用侧无需改动；需重新构建媒体库（`bash scripts/media/build-libraries.sh linux`，或随 `scripts/packaging/build_linux.sh` 一并构建）。
+
+- **硬件编码器全局头校验（`video.c`）**：部分 VAAPI 驱动不支持 packed sequence headers（日志 `No global header will be written`），打开编码器时不写入 SPS/PPS `extradata`。这类流封装成 MP4 后 `avcC` 为空，GIF 导出读取时报 `Invalid data found when processing input`，MP4 也无法正常解码。现在候选编码器打开后检查 `video->extradata_size <= 0` 直接判失败：`auto` 模式自动回退 `libopenh264`，`hardware` 模式明确报错而不再产出坏文件（DMA-BUF 尺寸超 VAAPI 限制等初始化失败同样按原逻辑回退）。
+- **GIF 导出与 screenrec-menu 同路线（`gif.c`、`export.c`）**：
+  - 宽度上限默认 720px，只缩小不放大（`scale` + `lanczos`），解决 3K/4K 原尺寸 GIF 上百 MB 的问题。
+  - 帧率吸附到 `100/n` 厘秒可精确表示的值，避免 30fps 被取整成 3cs 后快放 11%。
+  - 调色板改为 `palettegen=max_colors:stats_mode=diff` + `paletteuse:diff_mode=rectangle`；色数 ≥128 关闭抖动，<128 色使用固定 `bayer` 抖动，避免误差扩散噪声破坏 GIF 透明差分与 LZW 压缩。
+  - 默认 12 MiB 体积预算（可用环境变量 `MARK_SHOT_GIF_TARGET_MB` 覆盖，单位 MB，0 为不限），超出预算按 screenrec-menu 的体积预测模型降档（先色数、再分辨率、最后帧率），最多 3 遍；重压失败保留上一档已生成成品。
+  - 每遍编码后在后台调用 `gifsicle -O3` 合并帧间差分，只有更小才替换（未安装 `gifsicle` 自动跳过）。

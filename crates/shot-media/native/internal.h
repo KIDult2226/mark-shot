@@ -41,5 +41,5 @@ int ms_video_open(ms_encoder *encoder, const char *device, int width, int height
 int ms_audio_open(ms_encoder *encoder);
 int ms_audio_flush(ms_encoder *encoder);
 int ms_remux(AVFormatContext *input, AVFormatContext *output, ms_cancel cancel, void *context);
-int ms_gif(AVFormatContext *input, AVFormatContext *output, int fps, ms_cancel cancel, void *context);
+int ms_gif(AVFormatContext *input, AVFormatContext *output, double fps, int max_width, int colors, ms_cancel cancel, void *context);
 #endif
