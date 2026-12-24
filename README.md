@@ -7,7 +7,7 @@
 > **Y900 / 8E (SM8750) 专用 / specific**
 > - Y900 3x/fractional output drag render ~65 ms -> ~9 ms; QNN HTP NPU OCR with multi-width PP-OCRv5 models and CPU fallback; Dux/matugen integration.
 >
-> **Branch**: `dux-local` · **Release**: [`dux-v0.2.9-3`](https://github.com/KIDult2226/mark-shot/releases/tag/dux-v0.2.9-3) · Current release already provides arm64 and x86_64 archives.
+> **Branch**: `main` (`fc501193f9`; `dux-local` was the historical branch) · **Release**: [`dux-v0.2.9-3`](https://github.com/KIDult2226/mark-shot/releases/tag/dux-v0.2.9-3) · Current release provides arm64 and x86_64 archives plus `SHA256SUMS`.
 
 ---
 
