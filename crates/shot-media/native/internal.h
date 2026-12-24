@@ -29,9 +29,14 @@ struct ms_encoder {
     AVAudioFifo *fifo;
     int64_t audio_pts;
     int64_t last_video;
+    int source_width;
+    int source_height;
     int header_written;
     int finalized;
     int failed;
+    AVPacket **queued;
+    int queued_count;
+    int queued_capacity;
     char error[512];
 };
 

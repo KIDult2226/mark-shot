@@ -117,7 +117,7 @@ int ms_encoder_dmabuf(ms_encoder *encoder, const ms_dmabuf *descriptor, int x, i
         !va_format(descriptor->format) ||
         (descriptor->format == GBM_FORMAT_NV12 && descriptor->planes != 2) ||
         descriptor->width > 16384 || descriptor->height > 16384 || x < 0 || y < 0 ||
-        x + encoder->video->width > descriptor->width || y + encoder->video->height > descriptor->height)
+        x + encoder->source_width > descriptor->width || y + encoder->source_height > descriptor->height)
         return ms_fail(encoder, "incompatible DMA-BUF frame", AVERROR(EINVAL));
     AVHWDeviceContext *device = (AVHWDeviceContext *)encoder->device->data;
     if (device->type != AV_HWDEVICE_TYPE_VAAPI) return ms_fail(encoder, "DMA-BUF requires VAAPI", AVERROR(ENOSYS));
@@ -151,7 +151,7 @@ int ms_encoder_dmabuf(ms_encoder *encoder, const ms_dmabuf *descriptor, int x, i
     if (status != VA_STATUS_SUCCESS) goto end;
     status = vaCreateContext(display, config, encoder->video->width, encoder->video->height, VA_PROGRESSIVE, &destination, 1, &context);
     if (status != VA_STATUS_SUCCESS) goto end;
-    VARectangle crop = {x, y, encoder->video->width, encoder->video->height};
+    VARectangle crop = {x, y, encoder->source_width, encoder->source_height};
     VAProcPipelineParameterBuffer pipeline = {0};
     pipeline.surface = source; pipeline.surface_region = &crop;
     pipeline.surface_color_standard = VAProcColorStandardBT709;

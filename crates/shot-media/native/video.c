@@ -56,9 +56,6 @@ static int candidate(ms_encoder *encoder, const char *name, const char *device_p
     result = avcodec_open2(video, codec, &options);
     av_dict_free(&options);
     if (result < 0) goto failed;
-    // 【媒体库】【全局头校验】驱动不支持 packed sequence headers 时硬件编码器没有 SPS/PPS，
-    // 写出的 MP4 会缺少 avcC 扩展数据，后续 GIF 导出无法解码。视作候选失败以回退软件编码。
-    if (video->extradata_size <= 0) { result = AVERROR(EINVAL); goto failed; }
     encoder->video = video;
     encoder->device = device;
     return 0;
@@ -75,8 +72,12 @@ int ms_video_open(ms_encoder *encoder, const char *device, int width, int height
 #ifdef __APPLE__
         result = candidate(encoder, "h264_videotoolbox", device, width, height, fps, quality);
 #else
-        result = candidate(encoder, "h264_vaapi", device, width, height, fps, quality);
-        if (result < 0 && !device) result = candidate(encoder, "h264_nvenc", NULL, width, height, fps, quality);
+        int vaapi = candidate(encoder, "h264_vaapi", device, width, height, fps, quality);
+        result = vaapi;
+        if (vaapi < 0 && !device) {
+            int nvenc = candidate(encoder, "h264_nvenc", NULL, width, height, fps, quality);
+            if (nvenc == 0 || vaapi == AVERROR_ENCODER_NOT_FOUND) result = nvenc;
+        }
 #endif
     }
     if (result < 0 && mode != 1)
@@ -98,8 +99,8 @@ int ms_video_open(ms_encoder *encoder, const char *device, int width, int height
     encoder->pixels->width = width; encoder->pixels->height = height;
     result = av_frame_get_buffer(encoder->pixels, 32);
     if (result < 0) return ms_fail(encoder, "video buffer", result);
-    encoder->scale = sws_getContext(width, height, AV_PIX_FMT_RGBA, width, height,
-        encoder->pixels->format, SWS_FAST_BILINEAR, NULL, NULL, NULL);
+    encoder->scale = sws_getContext(encoder->source_width, encoder->source_height, AV_PIX_FMT_RGBA,
+        width, height, encoder->pixels->format, SWS_FAST_BILINEAR, NULL, NULL, NULL);
     if (!encoder->scale) return ms_fail(encoder, "pixel conversion", AVERROR(ENOMEM));
     const int *coefficients = sws_getCoefficients(SWS_CS_ITU709);
     sws_setColorspaceDetails(encoder->scale, coefficients, 1, coefficients, 0, 0, 1 << 16, 1 << 16);
@@ -108,13 +109,13 @@ int ms_video_open(ms_encoder *encoder, const char *device, int width, int height
 
 /** 【媒体库】【视频输入】将 stride 对齐的 RGBA 按 pts_us 编码，硬件兼容路径只上传一次 NV12 */
 int ms_encoder_video(ms_encoder *encoder, const uint8_t *rgba, int stride, int64_t pts_us) {
-    if (encoder->finalized || pts_us <= encoder->last_video || stride < encoder->video->width * 4)
+    if (encoder->finalized || pts_us <= encoder->last_video || stride < encoder->source_width * 4)
         return ms_fail(encoder, "invalid video frame", AVERROR(EINVAL));
     int result = av_frame_make_writable(encoder->pixels);
     if (result < 0) return ms_fail(encoder, "writable frame", result);
     const uint8_t *source[4] = {rgba};
     int strides[4] = {stride};
-    result = sws_scale(encoder->scale, source, strides, 0, encoder->video->height,
+    result = sws_scale(encoder->scale, source, strides, 0, encoder->source_height,
         encoder->pixels->data, encoder->pixels->linesize);
     if (result < 0) return ms_fail(encoder, "convert RGBA", result);
     encoder->pixels->pts = pts_us;

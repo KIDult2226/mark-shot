@@ -40,7 +40,8 @@ pub(super) fn run(
         config.cursor,
         commands,
         &media,
-        config.encoder != "software",
+        // 【录制会话】【GIF 采集】GIF 不提供编码器选择，改用 CPU 帧并按自动顺序尝试编码器
+        config.encoder != "software" && config.format != "gif",
     )?;
     let mut encoder: Option<Encoder> = None;
     let mut audio = None;
@@ -153,8 +154,11 @@ pub(super) fn run(
                     "efficient" => 0,
                     _ => 1,
                 },
+                // 【录制会话】【GIF 编码】GIF 隐藏编码器选项，按自动顺序用硬件或回退软件，避免继承失败路径
                 mode: if software_retry {
                     2
+                } else if config.format == "gif" {
+                    if config.encoder == "software" { 2 } else { 0 }
                 } else if frame.device().is_some() {
                     1
                 } else {
